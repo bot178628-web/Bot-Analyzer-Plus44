@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "jCdhKBzcF9dt4nAyDEulC"
+uri = "file://auto_dms_bot_updated.zip"
+type = "unspecified"
+title = "Auto DMs Bot — Updated"
