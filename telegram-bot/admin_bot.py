@@ -35,7 +35,8 @@ DIVIDER = "─" * 22
     EDIT_ADMIN_REMOVE_INPUT,
     EDIT_WELCOME_INPUT,
     USER_SEARCH_INPUT,
-) = range(13)
+    GIFT_MAXUSES_INPUT,
+) = range(14)
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -126,6 +127,18 @@ def channels_menu_kb():
         [InlineKeyboardButton("➕ Add Channel", callback_data="ae_channel_add")],
         [InlineKeyboardButton("➖ Remove Channel", callback_data="ae_channel_remove")],
         [InlineKeyboardButton("🔙 Back", callback_data="a_edit")],
+    ])
+
+
+def gift_days_kb():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⚡ 1 Day", callback_data="giftday_1"),
+         InlineKeyboardButton("🔥 3 Days", callback_data="giftday_3")],
+        [InlineKeyboardButton("💎 7 Days", callback_data="giftday_7"),
+         InlineKeyboardButton("🏆 15 Days", callback_data="giftday_15")],
+        [InlineKeyboardButton("👑 1 Month", callback_data="giftday_30"),
+         InlineKeyboardButton("♾️ Unlimited", callback_data="giftday_999")],
+        [InlineKeyboardButton("🔙 Cancel", callback_data="a_back")],
     ])
 
 
@@ -645,58 +658,134 @@ async def cb_gift(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await admin_only(update):
         return
     ctx.user_data.pop("gift_target_uid", None)
+    ctx.user_data.pop("gift_code_text", None)
+    ctx.user_data.pop("gift_days", None)
     await q.message.reply_text(
-        f"🎁 *Create Gift Code*\n\n{DIVIDER}\n"
-        "Enter number of days:\n"
-        "`1`, `3`, `7`, `15`, `30`, or `999` (unlimited)",
-        parse_mode="Markdown")
+        f"🎁 *Create Gift Code*\n\n"
+        f"{DIVIDER}\n"
+        f"*Step 1 of 3 — Type your custom code:*\n\n"
+        "Letters and numbers only, no spaces.\n"
+        "Examples: `WELCOME2024`, `VIP50OFF`, `PROMO99`",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 Cancel", callback_data="a_back")]]
+        ),
+    )
+    return GIFT_CODE_INPUT
+
+
+async def handle_gift_code_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update):
+        return ConversationHandler.END
+    code = update.message.text.strip().upper().replace(" ", "")
+    if not code.isalnum() or len(code) < 3:
+        await update.message.reply_text(
+            "⚠️ Code must be at least 3 characters and contain only letters/numbers. Try again:"
+        )
+        return GIFT_CODE_INPUT
+    ctx.user_data["gift_code_text"] = code
+    await update.message.reply_text(
+        f"✅ Code set: `{code}`\n\n"
+        f"*Step 2 of 3 — Select the plan duration:*",
+        parse_mode="Markdown",
+        reply_markup=gift_days_kb(),
+    )
     return GIFT_DAYS_INPUT
 
 
-async def handle_gift_days(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+async def handle_gift_days_btn(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if not await admin_only(update):
+        return ConversationHandler.END
+    days = int(q.data.replace("giftday_", ""))
+    ctx.user_data["gift_days"] = days
+    label = "Unlimited (Lifetime)" if days >= 999 else f"{days} day(s)"
+    await q.message.reply_text(
+        f"✅ Duration set: *{label}*\n\n"
+        f"*Step 3 of 3 — How many users can use this code?*\n\n"
+        "Enter a number:\n"
+        "`1` = single use   `10` = 10 users   `999` = unlimited",
+        parse_mode="Markdown",
+    )
+    return GIFT_MAXUSES_INPUT
+
+
+async def handle_gift_maxuses(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update):
+        return ConversationHandler.END
+    try:
+        max_uses = int(update.message.text.strip())
+        if max_uses < 1:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ Enter a valid number (minimum 1):")
+        return GIFT_MAXUSES_INPUT
+
+    code = ctx.user_data.pop("gift_code_text", None)
+    days = ctx.user_data.pop("gift_days", None)
+    if not code or days is None:
+        await update.message.reply_text(
+            "⚠️ Something went wrong. Please start over.",
+            reply_markup=admin_menu_kb()
+        )
+        return ConversationHandler.END
+
+    await db.create_gift_code(code, days, max_uses)
+    label = "Unlimited (Lifetime)" if days >= 999 else f"{days} day(s)"
+    uses_label = "Unlimited uses" if max_uses >= 999 else f"{max_uses} user(s)"
+    await update.message.reply_text(
+        f"✅ *Gift Code Created!*\n\n"
+        f"{DIVIDER}\n"
+        f"🎁 Code: `{code}`\n"
+        f"⏳ Duration: *{label}*\n"
+        f"👥 Max Uses: *{uses_label}*\n"
+        f"{DIVIDER}\n\n"
+        "Share this code with your users.\n"
+        "They redeem it via 🎁 Redeem Code button.",
+        parse_mode="Markdown",
+        reply_markup=admin_menu_kb(),
+    )
+    return ConversationHandler.END
+
+
+async def handle_gift_days_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Handles direct gifting to a specific user (from Search User → Gift Premium)."""
     if not await admin_only(update):
         return ConversationHandler.END
     try:
         days = int(update.message.text.strip())
+        if days < 1:
+            raise ValueError
     except ValueError:
         await update.message.reply_text("⚠️ Enter a valid number.")
         return GIFT_DAYS_INPUT
 
     target_uid = ctx.user_data.pop("gift_target_uid", None)
+    if not target_uid:
+        await update.message.reply_text("⚠️ No target user. Please start over.", reply_markup=admin_menu_kb())
+        return ConversationHandler.END
 
-    if target_uid:
-        # Direct gift to a specific user
-        await db.set_premium(target_uid, f"gift_{days}d", days)
-        await db.increment_plans(target_uid)
-        try:
-            await ctx.bot.send_message(
-                chat_id=target_uid,
-                text=(
-                    f"🎁 *You've received a Premium Gift!*\n\n"
-                    f"👑 Premium activated for *{days} day(s)*\n"
-                    "Enjoy unlimited DMs! 🚀"
-                ),
-                parse_mode="Markdown",
-            )
-        except Exception:
-            pass
-        await update.message.reply_text(
-            f"✅ *{days} day(s) premium gifted to user `{target_uid}`!*",
-            parse_mode="Markdown", reply_markup=admin_menu_kb())
-    else:
-        # Generate a redeemable code
-        code = secrets.token_hex(4).upper()
-        await db.create_gift_code(code, days)
-        label = "Unlimited" if days >= 999 else f"{days} day(s)"
-        await update.message.reply_text(
-            f"✅ *Gift Code Created!*\n\n"
-            f"{DIVIDER}\n"
-            f"🎁 Code: `{code}`\n"
-            f"⏳ Duration: *{label}*\n"
-            f"{DIVIDER}\n\n"
-            "Share this code with the user.\n"
-            "They redeem it via 🎁 Redeem Code button.",
-            parse_mode="Markdown", reply_markup=admin_menu_kb())
+    await db.set_premium(target_uid, f"gift_{days}d", days)
+    await db.increment_plans(target_uid)
+    label = "Unlimited (Lifetime)" if days >= 999 else f"{days} day(s)"
+    try:
+        await ctx.bot.send_message(
+            chat_id=target_uid,
+            text=(
+                f"🎁 *You've received a Premium Gift!*\n\n"
+                f"👑 Premium activated for *{label}*\n"
+                "Enjoy unlimited DMs! 🚀"
+            ),
+            parse_mode="Markdown",
+        )
+    except Exception:
+        pass
+    await update.message.reply_text(
+        f"✅ *{label} premium gifted to user `{target_uid}`!*",
+        parse_mode="Markdown",
+        reply_markup=admin_menu_kb(),
+    )
     return ConversationHandler.END
 
 
@@ -988,7 +1077,18 @@ def build_app():
             CallbackQueryHandler(cb_gift, pattern="^a_gift$"),
             CallbackQueryHandler(cb_giftuser, pattern="^a_giftuser_"),
         ],
-        states={GIFT_DAYS_INPUT: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_gift_days)]},
+        states={
+            GIFT_CODE_INPUT: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_gift_code_text),
+            ],
+            GIFT_DAYS_INPUT: [
+                CallbackQueryHandler(handle_gift_days_btn, pattern="^giftday_"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_gift_days_text),
+            ],
+            GIFT_MAXUSES_INPUT: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_gift_maxuses),
+            ],
+        },
         fallbacks=[CommandHandler("cancel", cancel_conv)],
         allow_reentry=True, per_message=False,
     )
