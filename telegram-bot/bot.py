@@ -65,8 +65,18 @@ def _stop_kb():
 
 
 # ── Keyboards ─────────────────────────────────────────────────────────────────
+# Cache of custom buttons added by admin — refreshed on startup and after admin changes
+_EXTRA_BUTTONS: list = []
+
+
+async def reload_custom_buttons():
+    """Fetch custom buttons from DB and update the in-memory cache."""
+    global _EXTRA_BUTTONS
+    _EXTRA_BUTTONS = await db.get_custom_buttons()
+
+
 def main_menu_kb():
-    return InlineKeyboardMarkup([
+    rows = [
         [InlineKeyboardButton("🚀 Start Mass DM Campaign", callback_data="cb_campaign")],
         [InlineKeyboardButton("✉️ Set Message", callback_data="cb_setmsg"),
          InlineKeyboardButton("📋 Preview Message", callback_data="cb_previewmsg")],
@@ -79,7 +89,10 @@ def main_menu_kb():
         [InlineKeyboardButton("✅ Accept Pending", callback_data="cb_acceptpending")],
         [InlineKeyboardButton("📖 How to Use", callback_data="cb_tutorial"),
          InlineKeyboardButton("💬 Support", url="https://t.me/shubhxseller")],
-    ])
+    ]
+    for btn in _EXTRA_BUTTONS:
+        rows.append([InlineKeyboardButton(btn["label"], url=btn["url"])])
+    return InlineKeyboardMarkup(rows)
 
 
 def premium_plans_kb():

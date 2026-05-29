@@ -16,6 +16,7 @@ from telegram.ext import (
 )
 
 import database as db
+import bot as user_bot_module
 from config import ADMIN_BOT_TOKEN, ADMIN_TG_ID, PLANS, ADMIN_USERNAME, UPI_ID
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,9 @@ DIVIDER = "─" * 22
     EDIT_WELCOME_INPUT,
     USER_SEARCH_INPUT,
     GIFT_MAXUSES_INPUT,
-) = range(14)
+    CUSTOM_BTN_LABEL_INPUT,
+    CUSTOM_BTN_URL_INPUT,
+) = range(16)
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -100,6 +103,7 @@ def admin_menu_kb():
          InlineKeyboardButton("💰 All Payments", callback_data="a_allpayments")],
         [InlineKeyboardButton("📢 Broadcast", callback_data="a_broadcast")],
         [InlineKeyboardButton("🔧 Maintenance Notice", callback_data="a_maintenance")],
+        [InlineKeyboardButton("🔗 Custom Buttons", callback_data="a_custom_buttons")],
         [InlineKeyboardButton("⚙️ Edit / Settings", callback_data="a_edit")],
         [InlineKeyboardButton("🔄 Refresh Dashboard", callback_data="a_refresh")],
     ])
@@ -1049,6 +1053,147 @@ async def cmd_stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 # ── App setup ─────────────────────────────────────────────────────────────────
+# ── Custom Buttons (user bot menu) ────────────────────────────────────────────
+async def cb_custom_buttons(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if not await admin_only(update):
+        return
+    buttons = await db.get_custom_buttons()
+    lines = "\n".join(f"  {i+1}. *{b['label']}* → `{b['url']}`" for i, b in enumerate(buttons)) or "  _None added yet._"
+    await q.message.reply_text(
+        f"🔗 *CUSTOM BUTTONS*\n"
+        f"{DIVIDER}\n"
+        f"These buttons appear in the user bot's main menu.\n\n"
+        f"{lines}\n\n"
+        "Choose an action 👇",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("➕ Add Button", callback_data="acb_add")],
+            [InlineKeyboardButton("➖ Remove Button", callback_data="acb_remove")],
+            [InlineKeyboardButton("🔙 Back to Dashboard", callback_data="a_back")],
+        ]),
+    )
+
+
+async def cb_custom_btn_add(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if not await admin_only(update):
+        return
+    await q.message.reply_text(
+        f"➕ *Add Custom Button*\n\n"
+        f"{DIVIDER}\n"
+        f"*Step 1 of 2 — Button Label*\n\n"
+        "Type the text that will appear on the button.\n"
+        "Examples: `📺 YouTube`, `💬 Join Channel`, `🤖 Our Bot`",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 Cancel", callback_data="a_custom_buttons")]]
+        ),
+    )
+    return CUSTOM_BTN_LABEL_INPUT
+
+
+async def handle_custom_btn_label(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update):
+        return ConversationHandler.END
+    label = update.message.text.strip()
+    if not label:
+        await update.message.reply_text("⚠️ Label cannot be empty. Try again:")
+        return CUSTOM_BTN_LABEL_INPUT
+    ctx.user_data["custom_btn_label"] = label
+    await update.message.reply_text(
+        f"✅ Label set: *{label}*\n\n"
+        f"*Step 2 of 2 — Button URL*\n\n"
+        "Paste the link this button should open.\n\n"
+        "Works with anything:\n"
+        "• Telegram: `https://t.me/username`\n"
+        "• YouTube: `https://youtu.be/xxxxx`\n"
+        "• Instagram, Twitter, any website…",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 Cancel", callback_data="a_custom_buttons")]]
+        ),
+    )
+    return CUSTOM_BTN_URL_INPUT
+
+
+async def handle_custom_btn_url(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await admin_only(update):
+        return ConversationHandler.END
+    url = update.message.text.strip()
+    if not (url.startswith("http://") or url.startswith("https://") or url.startswith("tg://")):
+        await update.message.reply_text(
+            "⚠️ URL must start with `http://`, `https://`, or `tg://`\n\n"
+            "For Telegram links use: `https://t.me/username`\n\nTry again:",
+            parse_mode="Markdown",
+        )
+        return CUSTOM_BTN_URL_INPUT
+
+    label = ctx.user_data.pop("custom_btn_label", "Button")
+    await db.add_custom_button(label, url)
+    await user_bot_module.reload_custom_buttons()
+
+    buttons = await db.get_custom_buttons()
+    await update.message.reply_text(
+        f"✅ *Button Added!*\n\n"
+        f"{DIVIDER}\n"
+        f"🔗 Label: *{label}*\n"
+        f"🌐 URL: `{url}`\n\n"
+        f"Total custom buttons: *{len(buttons)}*\n\n"
+        "The button is now live in the user bot's main menu!",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("➕ Add Another", callback_data="acb_add")],
+            [InlineKeyboardButton("🔗 View All", callback_data="a_custom_buttons")],
+            [InlineKeyboardButton("🔙 Dashboard", callback_data="a_back")],
+        ]),
+    )
+    return ConversationHandler.END
+
+
+async def cb_custom_btn_remove(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if not await admin_only(update):
+        return
+    buttons = await db.get_custom_buttons()
+    if not buttons:
+        await q.message.reply_text(
+            "No custom buttons to remove.", reply_markup=back_kb())
+        return
+    rows = [
+        [InlineKeyboardButton(f"🗑 {b['label']}", callback_data=f"acb_del_{b['id']}")]
+        for b in buttons
+    ]
+    rows.append([InlineKeyboardButton("🔙 Cancel", callback_data="a_custom_buttons")])
+    await q.message.reply_text(
+        "➖ *Remove a Custom Button*\n\nTap to remove:",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def cb_custom_btn_remove_confirm(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if not await admin_only(update):
+        return
+    btn_id = int(q.data.replace("acb_del_", ""))
+    await db.remove_custom_button(btn_id)
+    await user_bot_module.reload_custom_buttons()
+    remaining = await db.get_custom_buttons()
+    await q.message.reply_text(
+        f"✅ *Button removed.*\n\nRemaining custom buttons: *{len(remaining)}*",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔗 View All", callback_data="a_custom_buttons")],
+            [InlineKeyboardButton("🔙 Dashboard", callback_data="a_back")],
+        ]),
+    )
+
+
 def build_app():
     app = Application.builder().token(ADMIN_BOT_TOKEN).build()
 
@@ -1153,7 +1298,18 @@ def build_app():
     app.add_handler(upi_conv)
     app.add_handler(admin_add_conv)
     app.add_handler(welcome_conv)
+    custom_btn_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(cb_custom_btn_add, pattern="^acb_add$")],
+        states={
+            CUSTOM_BTN_LABEL_INPUT: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_custom_btn_label)],
+            CUSTOM_BTN_URL_INPUT: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_custom_btn_url)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel_conv)],
+        allow_reentry=True, per_message=False,
+    )
+
     app.add_handler(search_conv)
+    app.add_handler(custom_btn_conv)
     app.add_handler(CallbackQueryHandler(cb_back, pattern="^a_back$"))
     app.add_handler(CallbackQueryHandler(cb_refresh, pattern="^a_refresh$"))
     app.add_handler(CallbackQueryHandler(cb_edit, pattern="^a_edit$"))
@@ -1171,5 +1327,8 @@ def build_app():
     app.add_handler(CallbackQueryHandler(cb_reject, pattern="^pay_reject_"))
     app.add_handler(CallbackQueryHandler(cb_quickban, pattern="^a_quickban_"))
     app.add_handler(CallbackQueryHandler(cb_quickunban, pattern="^a_quickunban_"))
+    app.add_handler(CallbackQueryHandler(cb_custom_buttons, pattern="^a_custom_buttons$"))
+    app.add_handler(CallbackQueryHandler(cb_custom_btn_remove, pattern="^acb_remove$"))
+    app.add_handler(CallbackQueryHandler(cb_custom_btn_remove_confirm, pattern="^acb_del_"))
 
     return app
