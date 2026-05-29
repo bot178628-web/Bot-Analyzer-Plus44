@@ -67,6 +67,7 @@ async def init_db():
             CREATE TABLE IF NOT EXISTS gift_codes (
                 code        TEXT PRIMARY KEY,
                 days        INTEGER NOT NULL,
+                max_uses    INTEGER DEFAULT 1,
                 used        INTEGER DEFAULT 0,
                 used_by     INTEGER,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -90,6 +91,12 @@ async def init_db():
             );
         """)
         await db.commit()
+        # Migration: add max_uses column to existing gift_codes tables
+        try:
+            await db.execute("ALTER TABLE gift_codes ADD COLUMN max_uses INTEGER DEFAULT 1")
+            await db.commit()
+        except Exception:
+            pass
 
 
 async def _fetchone(query, params=()):
@@ -281,15 +288,20 @@ async def increment_plans(user_id):
 
 
 # ── Gift codes ────────────────────────────────────────────────────────────────
-async def create_gift_code(code, days):
-    await _execute("INSERT INTO gift_codes (code, days) VALUES (?,?)", (code, days))
+async def create_gift_code(code, days, max_uses=1):
+    await _execute(
+        "INSERT INTO gift_codes (code, days, max_uses) VALUES (?,?,?)",
+        (code, days, max_uses)
+    )
 
 
 async def use_gift_code(code, user_id):
-    row = await _fetchone("SELECT * FROM gift_codes WHERE code=? AND used=0", (code,))
+    row = await _fetchone(
+        "SELECT * FROM gift_codes WHERE code=? AND used < max_uses", (code,))
     if not row:
         return None
-    await _execute("UPDATE gift_codes SET used=1, used_by=? WHERE code=?", (user_id, code))
+    await _execute(
+        "UPDATE gift_codes SET used=used+1, used_by=? WHERE code=?", (user_id, code))
     return row
 
 

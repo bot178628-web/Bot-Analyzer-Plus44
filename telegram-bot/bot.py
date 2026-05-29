@@ -1354,10 +1354,10 @@ async def handle_gift_code_input(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     row = await db.use_gift_code(code, user_id)
     if not row:
         await update.message.reply_text(
-            f"❌ *Invalid or Already Used Code*\n\n"
+            f"❌ *Invalid or Fully Used Code*\n\n"
             f"{DIVIDER}\n"
             f"Code: `{code}`\n\n"
-            "Please check the code and try again.",
+            "This code is either invalid or has reached its maximum number of uses.",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("🔄 Try Again", callback_data="cb_giftcode")],
