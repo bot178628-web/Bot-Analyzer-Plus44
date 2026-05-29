@@ -24,12 +24,12 @@ args = "Telegram Bots"
 name = "Telegram Bots"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "cd telegram-bot && python main.py"
-
 [workflows.workflow.metadata]
 outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "cd telegram-bot && python watchdog.py"
 
 [agent]
 stack = "PNPM_WORKSPACE"
