@@ -71,6 +71,10 @@ async def main():
     await db.init_db()
     logger.info("Database initialised.")
 
+    # 3. Load custom buttons into the user bot's in-memory cache
+    await user_bot_module.reload_custom_buttons()
+    logger.info("Custom buttons loaded.")
+
     user_app = user_bot_module.build_app()
     admin_app = admin_bot_module.build_app()
 

@@ -89,6 +89,14 @@ async def init_db():
                 added_by    INTEGER,
                 added_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS custom_buttons (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                label       TEXT NOT NULL,
+                url         TEXT NOT NULL,
+                position    INTEGER DEFAULT 0,
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         await db.commit()
         # Migration: add max_uses column to existing gift_codes tables
@@ -303,6 +311,25 @@ async def use_gift_code(code, user_id):
     await _execute(
         "UPDATE gift_codes SET used=used+1, used_by=? WHERE code=?", (user_id, code))
     return row
+
+
+# ── Custom Buttons ────────────────────────────────────────────────────────────
+async def get_custom_buttons() -> list:
+    return await _fetchall(
+        "SELECT * FROM custom_buttons ORDER BY position ASC, id ASC")
+
+
+async def add_custom_button(label: str, url: str) -> dict:
+    await _execute(
+        "INSERT INTO custom_buttons (label, url, position) VALUES (?,?,?)",
+        (label, url, int(1e9))
+    )
+    return await _fetchone(
+        "SELECT * FROM custom_buttons ORDER BY id DESC LIMIT 1")
+
+
+async def remove_custom_button(button_id: int):
+    await _execute("DELETE FROM custom_buttons WHERE id=?", (button_id,))
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────
